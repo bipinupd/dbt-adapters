@@ -209,6 +209,61 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
         assert wire[1]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
         assert wire[2]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
 
+    def test_explicit_empty_dict_preserves_existing_description_when_omitted_or_blank(self):
+        fields = [
+            {
+                "name": "email_omitted_desc",
+                "type": "STRING",
+                "description": "Existing email description",
+                "dataGovernanceTagsInfo": {
+                    "dataGovernanceTags": {"my-project/data_class": "email"}
+                },
+            },
+            {
+                "name": "email_blank_desc",
+                "type": "STRING",
+                "description": "Existing dbt-core description",
+                "dataGovernanceTagsInfo": {
+                    "dataGovernanceTags": {"my-project/data_class": "email"}
+                },
+            },
+            {
+                "name": "email_updated_desc",
+                "type": "STRING",
+                "description": "Old description",
+                "dataGovernanceTagsInfo": {
+                    "dataGovernanceTags": {"my-project/data_class": "email"}
+                },
+            },
+        ]
+        columns = {
+            "email_omitted_desc": {
+                "name": "email_omitted_desc",
+                "data_governance_tags": {},
+            },
+            # dbt-core's ColumnInfo.to_dict() emits description: "" when omitted in YAML
+            "email_blank_desc": {
+                "name": "email_blank_desc",
+                "description": "",
+                "data_governance_tags": {},
+            },
+            "email_updated_desc": {
+                "name": "email_updated_desc",
+                "description": "Updated description",
+                "data_governance_tags": {},
+            },
+        }
+
+        client = self._run_update_columns(fields, columns)
+        wire = _wire_fields(client.update_table.call_args.args[0])
+
+        assert wire[0]["description"] == "Existing email description"
+        assert wire[0]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
+        assert wire[1]["description"] == "Existing dbt-core description"
+        assert wire[1]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
+        assert wire[2]["description"] == "Updated description"
+        assert wire[2]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
+
     def test_untouched_sibling_preserves_existing_governance_tag(self):
         fields = [
             {"name": "id", "type": "INTEGER"},

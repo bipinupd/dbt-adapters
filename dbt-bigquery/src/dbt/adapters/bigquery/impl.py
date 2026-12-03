@@ -940,14 +940,19 @@ class BigQueryAdapter(BaseAdapter):
             dotted_column_name, dbt_columns, _lower_lookup
         )
         if column_config is not None:
-            bq_column_dict["description"] = column_config.get("description")
-
             raw_dgt = column_config.get("data_governance_tags")
             parsed_dgt = (
                 self._parse_data_governance_tags(dotted_column_name, raw_dgt)
                 if raw_dgt is not None
                 else None
             )
+            is_explicit_dgt_clear = parsed_dgt is not None and len(parsed_dgt) == 0
+            desc = column_config.get("description")
+            if desc is not None and not (
+                is_explicit_dgt_clear and desc == "" and bq_column_dict.get("description")
+            ):
+                bq_column_dict["description"] = desc
+
             is_record = bq_column_dict.get("type") in ("RECORD", "STRUCT")
 
             if is_record:
