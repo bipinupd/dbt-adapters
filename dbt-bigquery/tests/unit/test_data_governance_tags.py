@@ -71,13 +71,21 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
         fields = [
             {"name": "id", "type": "INTEGER", "mode": "NULLABLE"},
             {"name": "email", "type": "STRING", "mode": "NULLABLE"},
+            {"name": "phone", "type": "STRING", "mode": "NULLABLE"},
         ]
         columns = {
             "id": {"name": "id", "description": "Primary key"},
+            # Single-tag dict form
             "email": {
                 "name": "email",
                 "description": "Customer email",
-                "data_governance_tags": {"my-project/data_class": "email"},
+                "data_governance_tags": {"key": "my-project/data_class", "value": "email"},
+            },
+            # Single-element list form
+            "phone": {
+                "name": "phone",
+                "description": "Customer phone",
+                "data_governance_tags": [{"key": "my-project/data_class", "value": "phone"}],
             },
         }
 
@@ -87,7 +95,7 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
         assert update_fields == ["schema"]
 
         wire = _wire_fields(updated_table)
-        id_field, email_field = wire[0], wire[1]
+        id_field, email_field, phone_field = wire[0], wire[1], wire[2]
 
         assert id_field["description"] == "Primary key"
         assert id_field["policyTags"] == {"names": []}
@@ -99,6 +107,12 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
             "dataGovernanceTags": {"my-project/data_class": "email"}
         }
 
+        assert phone_field["description"] == "Customer phone"
+        assert phone_field["policyTags"] == {"names": []}
+        assert phone_field["dataGovernanceTagsInfo"] == {
+            "dataGovernanceTags": {"my-project/data_class": "phone"}
+        }
+
     def test_attach_org_and_numeric_project_scoped_keys(self):
         fields = [
             {"name": "org_col", "type": "STRING"},
@@ -107,11 +121,16 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
         columns = {
             "org_col": {
                 "name": "org_col",
-                "data_governance_tags": {"94408448616/corp.classification-v1": "restricted_pii"},
+                "data_governance_tags": {
+                    "key": "94408448616/corp.classification-v1",
+                    "value": "restricted_pii",
+                },
             },
             "proj_num_col": {
                 "name": "proj_num_col",
-                "data_governance_tags": {"609037062066/domain_tags": "finance-v2"},
+                "data_governance_tags": [
+                    {"key": "609037062066/domain_tags", "value": "finance-v2"}
+                ],
             },
         }
 
@@ -144,11 +163,11 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
         columns = {
             "email": {
                 "name": "email",
-                "data_governance_tags": {"my-project/data_class": "email"},
+                "data_governance_tags": {"key": "my-project/data_class", "value": "email"},
             },
             "account_id": {
                 "name": "account_id",
-                "data_governance_tags": {"my-project/new_key": "finance"},
+                "data_governance_tags": [{"key": "my-project/new_key", "value": "finance"}],
             },
         }
 
@@ -179,13 +198,20 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
         assert wire[0]["description"] == "Now untagged"
         assert wire[0]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
 
-    def test_remove_tag_when_explicit_empty_dict_or_none(self):
+    def test_remove_tag_when_explicit_empty_list_dict_or_none(self):
         fields = [
+            {
+                "name": "col_empty_list",
+                "type": "STRING",
+                "dataGovernanceTagsInfo": {
+                    "dataGovernanceTags": {"my-project/data_class": "email"}
+                },
+            },
             {
                 "name": "col_empty_dict",
                 "type": "STRING",
                 "dataGovernanceTagsInfo": {
-                    "dataGovernanceTags": {"my-project/data_class": "email"}
+                    "dataGovernanceTags": {"my-project/data_class": "phone"}
                 },
             },
             {
@@ -195,12 +221,13 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
                     "dataGovernanceTags": {"my-project/data_class": "ssn"}
                 },
             },
-            {"name": "col_fresh_empty_dict", "type": "STRING"},
+            {"name": "col_fresh_empty_list", "type": "STRING"},
         ]
         columns = {
+            "col_empty_list": {"name": "col_empty_list", "data_governance_tags": []},
             "col_empty_dict": {"name": "col_empty_dict", "data_governance_tags": {}},
             "col_none": {"name": "col_none", "data_governance_tags": None},
-            "col_fresh_empty_dict": {"name": "col_fresh_empty_dict", "data_governance_tags": {}},
+            "col_fresh_empty_list": {"name": "col_fresh_empty_list", "data_governance_tags": []},
         }
 
         client = self._run_update_columns(fields, columns)
@@ -208,61 +235,63 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
         assert wire[0]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
         assert wire[1]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
         assert wire[2]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
+        assert wire[3]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
 
-    def test_explicit_empty_dict_preserves_existing_description_when_omitted_or_blank(self):
-        fields = [
-            {
-                "name": "email_omitted_desc",
-                "type": "STRING",
-                "description": "Existing email description",
-                "dataGovernanceTagsInfo": {
-                    "dataGovernanceTags": {"my-project/data_class": "email"}
+    def test_explicit_empty_clear_preserves_existing_description_when_omitted_or_blank(self):
+        for empty_val in ([], {}):
+            fields = [
+                {
+                    "name": "email_omitted_desc",
+                    "type": "STRING",
+                    "description": "Existing email description",
+                    "dataGovernanceTagsInfo": {
+                        "dataGovernanceTags": {"my-project/data_class": "email"}
+                    },
                 },
-            },
-            {
-                "name": "email_blank_desc",
-                "type": "STRING",
-                "description": "Existing dbt-core description",
-                "dataGovernanceTagsInfo": {
-                    "dataGovernanceTags": {"my-project/data_class": "email"}
+                {
+                    "name": "email_blank_desc",
+                    "type": "STRING",
+                    "description": "Existing dbt-core description",
+                    "dataGovernanceTagsInfo": {
+                        "dataGovernanceTags": {"my-project/data_class": "email"}
+                    },
                 },
-            },
-            {
-                "name": "email_updated_desc",
-                "type": "STRING",
-                "description": "Old description",
-                "dataGovernanceTagsInfo": {
-                    "dataGovernanceTags": {"my-project/data_class": "email"}
+                {
+                    "name": "email_updated_desc",
+                    "type": "STRING",
+                    "description": "Old description",
+                    "dataGovernanceTagsInfo": {
+                        "dataGovernanceTags": {"my-project/data_class": "email"}
+                    },
                 },
-            },
-        ]
-        columns = {
-            "email_omitted_desc": {
-                "name": "email_omitted_desc",
-                "data_governance_tags": {},
-            },
-            # dbt-core's ColumnInfo.to_dict() emits description: "" when omitted in YAML
-            "email_blank_desc": {
-                "name": "email_blank_desc",
-                "description": "",
-                "data_governance_tags": {},
-            },
-            "email_updated_desc": {
-                "name": "email_updated_desc",
-                "description": "Updated description",
-                "data_governance_tags": {},
-            },
-        }
+            ]
+            columns = {
+                "email_omitted_desc": {
+                    "name": "email_omitted_desc",
+                    "data_governance_tags": empty_val,
+                },
+                # dbt-core's ColumnInfo.to_dict() emits description: "" when omitted in YAML
+                "email_blank_desc": {
+                    "name": "email_blank_desc",
+                    "description": "",
+                    "data_governance_tags": empty_val,
+                },
+                "email_updated_desc": {
+                    "name": "email_updated_desc",
+                    "description": "Updated description",
+                    "data_governance_tags": empty_val,
+                },
+            }
 
-        client = self._run_update_columns(fields, columns)
-        wire = _wire_fields(client.update_table.call_args.args[0])
+            client = self._run_update_columns(fields, columns)
+            wire = _wire_fields(client.update_table.call_args.args[0])
 
-        assert wire[0]["description"] == "Existing email description"
-        assert wire[0]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
-        assert wire[1]["description"] == "Existing dbt-core description"
-        assert wire[1]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
-        assert wire[2]["description"] == "Updated description"
-        assert wire[2]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
+            assert wire[0]["description"] == "Existing email description"
+            assert wire[0]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
+            assert wire[1]["description"] == "Existing dbt-core description"
+            assert wire[1]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
+            assert wire[2]["description"] == "Updated description"
+            assert wire[2]["dataGovernanceTagsInfo"] == {"dataGovernanceTags": {}}
 
     def test_untouched_sibling_preserves_existing_governance_tag(self):
         fields = [
@@ -307,7 +336,7 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
         columns = {
             "ssn": {
                 "name": "ssn",
-                "data_governance_tags": {"my-project/data_class": "ssn"},
+                "data_governance_tags": {"key": "my-project/data_class", "value": "ssn"},
             }
         }
 
@@ -344,7 +373,7 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
             "email": {
                 "name": "email",
                 "policy_tags": [],
-                "data_governance_tags": {"my-project/data_class": "email"},
+                "data_governance_tags": {"key": "my-project/data_class", "value": "email"},
             }
         }
 
@@ -393,12 +422,12 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
             "profile.work_email": {
                 "name": "profile.work_email",
                 "description": "Work email",
-                "data_governance_tags": {"my-project/data_class": "email"},
+                "data_governance_tags": {"key": "my-project/data_class", "value": "email"},
             },
             "profile.identity.ssn": {
                 "name": "profile.identity.ssn",
                 "description": "US SSN",
-                "data_governance_tags": {"my-project/data_class": "ssn"},
+                "data_governance_tags": [{"key": "my-project/data_class", "value": "ssn"}],
             },
             "profile.identity.legacy_dgt": {
                 "name": "profile.identity.legacy_dgt",
@@ -407,7 +436,7 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
             "events.actor_email": {
                 "name": "events.actor_email",
                 "description": "Actor email",
-                "data_governance_tags": {"my-project/domain": "security"},
+                "data_governance_tags": {"key": "my-project/domain", "value": "security"},
             },
         }
 
@@ -435,15 +464,15 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
         }
         assert "dataGovernanceTagsInfo" not in events["fields"][1]
 
-    def test_multiple_tags_mapping_passes_through_without_truncation(self):
+    def test_multiple_tags_list_passes_through_without_truncation(self):
         fields = [{"name": "email", "type": "STRING"}]
         columns = {
             "email": {
                 "name": "email",
-                "data_governance_tags": {
-                    "my-project/data_class": "email",
-                    "my-project/domain": "marketing",
-                },
+                "data_governance_tags": [
+                    {"key": "my-project/data_class", "value": "email"},
+                    {"key": "my-project/domain", "value": "marketing"},
+                ],
             }
         }
         client = self._run_update_columns(fields, columns)
@@ -461,7 +490,7 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
             "email": {
                 "name": "email",
                 "policy_tags": ["projects/p/locations/us/taxonomies/1/policyTags/2"],
-                "data_governance_tags": {"my-project/data_class": "email"},
+                "data_governance_tags": {"key": "my-project/data_class", "value": "email"},
             }
         }
         with pytest.raises(
@@ -482,7 +511,7 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
             columns = {
                 "profile": {
                     "name": "profile",
-                    "data_governance_tags": {"my-project/data_class": "pii"},
+                    "data_governance_tags": {"key": "my-project/data_class", "value": "pii"},
                 }
             }
             with pytest.raises(
@@ -502,7 +531,7 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
             columns = {
                 "email": {
                     "name": "email",
-                    "data_governance_tags": {"my-project/data_class": "email"},
+                    "data_governance_tags": {"key": "my-project/data_class", "value": "email"},
                 }
             }
             with pytest.raises(
@@ -524,7 +553,7 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
         columns = {
             "profile.email": {
                 "name": "profile.email",
-                "data_governance_tags": {"my-project/data_class": "email"},
+                "data_governance_tags": {"key": "my-project/data_class", "value": "email"},
             }
         }
         with pytest.raises(
@@ -545,18 +574,19 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
         assert wire[0]["description"] == "View email description"
         assert "dataGovernanceTagsInfo" not in wire[0]
 
-    def test_record_parent_with_empty_dgt_dict_allowed(self):
-        fields = [
-            {
-                "name": "profile",
-                "type": "RECORD",
-                "fields": [{"name": "email", "type": "STRING"}],
-            }
-        ]
-        columns = {"profile": {"name": "profile", "data_governance_tags": {}}}
-        client = self._run_update_columns(fields, columns)
-        wire = _wire_fields(client.update_table.call_args.args[0])
-        assert "dataGovernanceTagsInfo" not in wire[0]
+    def test_record_parent_with_empty_dgt_allowed(self):
+        for empty_val in ([], {}):
+            fields = [
+                {
+                    "name": "profile",
+                    "type": "RECORD",
+                    "fields": [{"name": "email", "type": "STRING"}],
+                }
+            ]
+            columns = {"profile": {"name": "profile", "data_governance_tags": empty_val}}
+            client = self._run_update_columns(fields, columns)
+            wire = _wire_fields(client.update_table.call_args.args[0])
+            assert "dataGovernanceTagsInfo" not in wire[0]
 
     def test_empty_columns_short_circuits(self):
         mock_conn = MagicMock()
@@ -589,26 +619,41 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
             "dataGovernanceTags": {"my-project/data_class": "email"}
         }
 
-    def test_validation_rejects_invalid_shapes_and_values(self):
+    def test_validation_rejects_invalid_shapes_values_and_duplicates(self):
         invalid_cases = [
-            (["my-project/key"], "expected a mapping"),
-            ("my-project/key", "expected a mapping"),
-            (123, "expected a mapping"),
-            (True, "expected a mapping"),
-            ({123: "val"}, "expected string"),
-            ({"": "val"}, "expected '<parent_id>/<tag_key>'"),
-            ({"no_slash": "val"}, "expected '<parent_id>/<tag_key>'"),
-            ({"a/b/c": "val"}, "expected '<parent_id>/<tag_key>'"),
-            ({"/only_key": "val"}, "expected '<parent_id>/<tag_key>'"),
-            ({"project/": "val"}, "expected '<parent_id>/<tag_key>'"),
-            ({"my project/key": "val"}, "expected '<parent_id>/<tag_key>'"),
-            ({" my-project/key": "val"}, "expected '<parent_id>/<tag_key>'"),
-            ({"my-project/key": ""}, "non-empty tag value short name"),
-            ({"my-project/key": "   "}, "non-empty tag value short name"),
-            ({"my-project/key": " email "}, "without leading or trailing whitespace"),
-            ({"my-project/key": 42}, "non-empty tag value short name"),
-            ({"my-project/key": None}, "non-empty tag value short name"),
-            ({"my-project/key": "pii/email"}, "leaf tag value short name"),
+            ("my-project/key", "expected a \\{'key':"),
+            (123, "expected a \\{'key':"),
+            (True, "expected a \\{'key':"),
+            (["my-project/key"], "exact keys 'key' and 'value'"),
+            ({"my-project/data_class": "email"}, "exact keys 'key' and 'value'"),
+            ({"key": "my-project/key"}, "exact keys 'key' and 'value'"),
+            ({"value": "email"}, "exact keys 'key' and 'value'"),
+            (
+                {"key": "my-project/key", "value": "email", "extra": "nope"},
+                "exact keys 'key' and 'value'",
+            ),
+            ([{"key": "my-project/key"}], "exact keys 'key' and 'value'"),
+            ({"key": 123, "value": "val"}, "expected string"),
+            ({"key": "", "value": "val"}, "expected '<parent_id>/<tag_key>'"),
+            ({"key": "no_slash", "value": "val"}, "expected '<parent_id>/<tag_key>'"),
+            ({"key": "a/b/c", "value": "val"}, "expected '<parent_id>/<tag_key>'"),
+            ({"key": "/only_key", "value": "val"}, "expected '<parent_id>/<tag_key>'"),
+            ({"key": "project/", "value": "val"}, "expected '<parent_id>/<tag_key>'"),
+            ({"key": "my project/key", "value": "val"}, "expected '<parent_id>/<tag_key>'"),
+            ({"key": " my-project/key", "value": "val"}, "expected '<parent_id>/<tag_key>'"),
+            ({"key": "my-project/key", "value": ""}, "non-empty tag value short name"),
+            ({"key": "my-project/key", "value": "   "}, "non-empty tag value short name"),
+            ({"key": "my-project/key", "value": " email "}, "without leading or trailing whitespace"),
+            ({"key": "my-project/key", "value": 42}, "non-empty tag value short name"),
+            ({"key": "my-project/key", "value": None}, "non-empty tag value short name"),
+            ({"key": "my-project/key", "value": "pii/email"}, "leaf tag value short name"),
+            (
+                [
+                    {"key": "my-project/data_class", "value": "email"},
+                    {"key": "my-project/data_class", "value": "ssn"},
+                ],
+                "Duplicate `data_governance_tags` key 'my-project/data_class'",
+            ),
         ]
         for raw_value, expected_msg in invalid_cases:
             with pytest.raises(dbt_common.exceptions.CompilationError, match=expected_msg):
@@ -623,12 +668,12 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
             "email": {
                 "name": "email",
                 "policy_tags": [{"masking_policy": "mask_email"}],
-                "data_governance_tags": {"my-project/data_class": "email"},
+                "data_governance_tags": {"key": "my-project/data_class", "value": "email"},
             },
             "phone": {
                 "name": "phone",
                 "policy_tags": ["", "   "],
-                "data_governance_tags": {"my-project/data_class": "phone"},
+                "data_governance_tags": [{"key": "my-project/data_class", "value": "phone"}],
             },
         }
         client = self._run_update_columns(fields, columns)
@@ -650,7 +695,7 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
                 "email": {
                     "name": "email",
                     "policy_tags": raw_pt,
-                    "data_governance_tags": {"my-project/data_class": "email"},
+                    "data_governance_tags": {"key": "my-project/data_class", "value": "email"},
                 }
             }
             with pytest.raises(
@@ -673,16 +718,16 @@ class TestBigQueryDataGovernanceTagsUnit(BaseTestBigQueryAdapter):
             "email": {
                 "name": "email",
                 "description": "Upper email",
-                "data_governance_tags": {"my-project/data_class": "email"},
+                "data_governance_tags": {"key": "my-project/data_class", "value": "email"},
             },
             "profile.work_email": {
                 "name": "profile.work_email",
-                "data_governance_tags": {"my-project/data_class": "email"},
+                "data_governance_tags": [{"key": "my-project/data_class", "value": "email"}],
             },
             "quotedmismatch": {
                 "name": "quotedmismatch",
                 "quote": True,
-                "data_governance_tags": {"my-project/data_class": "email"},
+                "data_governance_tags": {"key": "my-project/data_class", "value": "email"},
             },
         }
         client = self._run_update_columns(fields, columns)

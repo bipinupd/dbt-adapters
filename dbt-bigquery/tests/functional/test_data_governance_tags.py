@@ -406,14 +406,18 @@ models:
       - name: email
         description: "Customer email address"
         data_governance_tags:
-          {class_key}: "{{{{ var('dgt_email_val') }}}}"
+          key: "{class_key}"
+          value: "{{{{ var('dgt_email_val') }}}}"
       - name: ssn
         description: "US SSN"
-        data_governance_tags: "{{{{ {{var('dgt_class_key'): var('dgt_ssn_val')}} }}}}"
+        data_governance_tags:
+          - key: "{{{{ var('dgt_class_key') }}}}"
+            value: "{{{{ var('dgt_ssn_val') }}}}"
       - name: tier
         description: "Public loyalty tier"
         data_governance_tags:
-          {class_key}: public
+          key: "{class_key}"
+          value: public
 """
         return {
             "dgt_customers.sql": _TABLE_MODEL_SQL,
@@ -489,17 +493,23 @@ models:
         description: "Nested customer profile struct"
       - name: profile.work_email
         description: "Work email inside struct"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'email'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: email
       - name: profile.identity
         description: "Nested identity record"
       - name: profile.identity.ssn
         description: "Deeply nested SSN leaf"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'ssn'} }}"
+        data_governance_tags:
+          - key: "{{ var('dgt_class_key') }}"
+            value: ssn
       - name: profile.identity.country
         description: "Public country code"
       - name: events.actor_email
         description: "Repeated ARRAY<STRUCT> leaf email"
-        data_governance_tags: "{{ {var('dgt_domain_key'): 'finance'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_domain_key') }}"
+          value: finance
 """
 
 _NESTED_YML_UPDATED = """version: 2
@@ -511,12 +521,14 @@ models:
         description: "Nested customer profile struct"
       - name: profile.work_email
         description: "Work email tag updated to pii"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'pii'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: pii
       - name: profile.identity.ssn
         description: "Deeply nested SSN tag removed"
       - name: events.actor_email
         description: "Repeated leaf tag cleared explicitly"
-        data_governance_tags: {}
+        data_governance_tags: []
 """
 
 
@@ -581,7 +593,7 @@ class TestBigQueryDataGovernanceTagsNestedStruct:
 
 # ---------------------------------------------------------------------------
 # 3. Incremental table full lifecycle (attach -> replace value -> switch key
-#    -> implicit delete -> explicit {} delete -> untouched sibling preserved)
+#    -> implicit delete -> explicit []/{} delete -> untouched sibling preserved)
 # ---------------------------------------------------------------------------
 
 
@@ -621,10 +633,14 @@ models:
     columns:
       - name: email
         description: "Initial description"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'public'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: public
       - name: secret_code
         description: "Initial secret"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'ssn'} }}"
+        data_governance_tags:
+          - key: "{{ var('dgt_class_key') }}"
+            value: ssn
 """
         return {
             "dgt_incremental.sql": _INC_MODEL_SQL,
@@ -667,10 +683,14 @@ models:
     columns:
       - name: email
         description: "Updated email desc"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'email'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: email
       - name: secret_code
         description: "Switched tag key"
-        data_governance_tags: "{{ {var('dgt_domain_key'): 'finance'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_domain_key') }}"
+          value: finance
 """,
             schema_dir,
             "schema.yml",
@@ -682,7 +702,7 @@ models:
         # Unlisted column kept its out-of-band tag
         assert info["external_col"] == {domain_key: "finance"}
 
-        # Step 3: Implicitly remove `email` tag (omit property) & explicitly clear `secret_code` with {}
+        # Step 3: Implicitly remove `email` tag (omit property) & explicitly clear `secret_code` with []
         write_config_file(
             """version: 2
 models:
@@ -691,8 +711,8 @@ models:
       - name: email
         description: "Description retained after tag removal"
       - name: secret_code
-        description: "Explicit empty dict clear"
-        data_governance_tags: {}
+        description: "Explicit empty list clear"
+        data_governance_tags: []
 """,
             schema_dir,
             "schema.yml",
@@ -814,10 +834,14 @@ models:
     columns:
       - name: email
         description: "Migrated to data governance tag"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'email'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: email
       - name: identity.ssn
         description: "Nested migrated to data governance tag"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'ssn'} }}"
+        data_governance_tags:
+          - key: "{{ var('dgt_class_key') }}"
+            value: ssn
 """,
             schema_dir,
             "schema.yml",
@@ -887,7 +911,9 @@ seeds:
         description: "Seed user ID"
       - name: email
         description: "Seed user email"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'email'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: email
 """,
         }
 
@@ -941,7 +967,9 @@ snapshots:
     columns:
       - name: email
         description: "Snapshotted email"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'email'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: email
 """,
         }
 
@@ -995,11 +1023,15 @@ models:
       - name: email
         data_type: string
         description: "Email with contract + DGT"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'email'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: email
       - name: details.ssn
         data_type: string
         description: "Contracted nested leaf SSN"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'ssn'} }}"
+        data_governance_tags:
+          - key: "{{ var('dgt_class_key') }}"
+            value: ssn
 """,
         }
 
@@ -1049,25 +1081,37 @@ models:
   - name: dgt_bad_view
     columns:
       - name: email
-        data_governance_tags: "{{ {var('dgt_class_key'): 'email'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: email
   - name: dgt_bad_struct
     columns:
       - name: profile
-        data_governance_tags: "{{ {var('dgt_class_key'): 'pii'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: pii
   - name: dgt_bad_both
     columns:
       - name: email
         policy_tags:
           - projects/dummy/locations/us/taxonomies/1/policyTags/2
-        data_governance_tags: "{{ {var('dgt_class_key'): 'email'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: email
   - name: dgt_bad_path
     columns:
       - name: email
-        data_governance_tags: "{{ {var('dgt_class_key'): 'pii/email'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: pii/email
   - name: dgt_multi_tag
     columns:
       - name: email
-        data_governance_tags: "{{ {var('dgt_class_key'): 'public', var('dgt_domain_key'): 'finance'} }}"
+        data_governance_tags:
+          - key: "{{ var('dgt_class_key') }}"
+            value: public
+          - key: "{{ var('dgt_domain_key') }}"
+            value: finance
 """,
         }
 
@@ -1140,10 +1184,14 @@ models:
         description: "Public customer identifier"
       - name: email
         description: "Email protected by V2 EMAIL_MASK data policy"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'email'} }}"
+        data_governance_tags:
+          key: "{{ var('dgt_class_key') }}"
+          value: email
       - name: ssn
         description: "SSN protected by V2 SHA256 data policy"
-        data_governance_tags: "{{ {var('dgt_class_key'): 'ssn'} }}"
+        data_governance_tags:
+          - key: "{{ var('dgt_class_key') }}"
+            value: ssn
 """,
         }
 

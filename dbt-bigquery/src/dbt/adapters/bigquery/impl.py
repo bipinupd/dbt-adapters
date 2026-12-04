@@ -12,6 +12,7 @@ from typing import (
     List,
     Mapping,
     Optional,
+    Sequence,
     Set,
     Tuple,
     TYPE_CHECKING,
@@ -804,23 +805,37 @@ class BigQueryAdapter(BaseAdapter):
 
     @staticmethod
     def _parse_data_governance_tags(column_name: str, raw_tags: Any) -> Dict[str, str]:
-        """Validate and normalize a column's ``data_governance_tags`` mapping.
+        """Validate and normalize a column's ``data_governance_tags`` declaration.
 
-        Expects a mapping of ``{'<parent_id>/<tag_key_short_name>': '<tag_value_short_name>'}``
-        matching BigQuery's ``TableFieldSchema.dataGovernanceTagsInfo.dataGovernanceTags``
-        wire format (where ``parent_id`` is a GCP project ID, project number, or
-        organization ID). An empty mapping (``{}``) is valid and clears any
+        Accepts either a single ``{'key': '<parent_id>/<tag_key>', 'value': '<tag_value>'}``
+        mapping or a list of such mappings, and returns BigQuery's REST wire format
+        ``{'<parent_id>/<tag_key>': '<tag_value>'}`` for
+        ``TableFieldSchema.dataGovernanceTagsInfo.dataGovernanceTags`` (where
+        ``parent_id`` is a GCP project ID, project number, or organization ID).
+        An empty list (``[]``) or empty mapping (``{}``) is valid and clears any
         attached data governance tags on the column.
         """
-        if not isinstance(raw_tags, Mapping):
+        if isinstance(raw_tags, Mapping):
+            entries: List[Any] = [] if len(raw_tags) == 0 else [raw_tags]
+        elif isinstance(raw_tags, Sequence) and not isinstance(raw_tags, (str, bytes, bytearray)):
+            entries = list(raw_tags)
+        else:
             raise dbt_common.exceptions.CompilationError(
                 f"Invalid `data_governance_tags` for column '{column_name}': "
-                "expected a mapping of {'<parent_id>/<tag_key>': '<tag_value>'}, "
-                f"got {type(raw_tags).__name__}."
+                "expected a {'key': '<parent_id>/<tag_key>', 'value': '<tag_value>'} "
+                f"mapping or a list of such mappings, got {type(raw_tags).__name__}."
             )
 
         parsed: Dict[str, str] = {}
-        for key, value in raw_tags.items():
+        for entry in entries:
+            if not isinstance(entry, Mapping) or set(entry.keys()) != {"key", "value"}:
+                raise dbt_common.exceptions.CompilationError(
+                    f"Invalid `data_governance_tags` entry for column '{column_name}': "
+                    "expected a mapping with exact keys 'key' and 'value' "
+                    "(e.g. {'key': 'my-project/data_class', 'value': 'email'})."
+                )
+            key = entry["key"]
+            value = entry["value"]
             if not isinstance(key, str):
                 raise dbt_common.exceptions.CompilationError(
                     f"Invalid `data_governance_tags` key for column '{column_name}': "
@@ -837,6 +852,11 @@ class BigQueryAdapter(BaseAdapter):
                     f"Invalid `data_governance_tags` key '{key}' for column '{column_name}': "
                     "expected '<parent_id>/<tag_key>' (e.g. 'my-project/data_class' or "
                     "'123456789/data_class') with no whitespace."
+                )
+            if key in parsed:
+                raise dbt_common.exceptions.CompilationError(
+                    f"Duplicate `data_governance_tags` key '{key}' for column '{column_name}': "
+                    "each tag key may only be specified once per column."
                 )
             if not isinstance(value, str) or not value.strip() or value != value.strip():
                 raise dbt_common.exceptions.CompilationError(
